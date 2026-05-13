@@ -3,29 +3,21 @@
 #include <string>
 #include <iostream>
 
-// ============================================================
-//  AudioManager  -  Central audio system for all music & SFX.
+// Central audio system for all music and sound effects.
 //
-//  BGM  (sf::Music, streamed)  : logo, loading, main_menu, map1/2/3
-//  SFX  (sf::SoundBuffer)      : click, click_soft,
-//                                normal_attack, dragon_attack,
-//                                boss_sound, cannon_fire,
-//                                lethargic_attack, necromantic_attack,
-//                                tank_attack
+// BGM (sf::Music, streamed): logo, loading, main_menu, map1/2/3
+// SFX (sf::SoundBuffer):     click, click_soft, normal_attack,
+//                            dragon_attack, boss_sound, cannon_fire,
+//                            lethargic_attack, necromantic_attack, tank_attack
 //
-//  Usage:
-//    1. Call loadAll() once at startup.
-//    2. Set the global  g_audio = &m_audio  in Game's constructor.
-//    3. Call play*() helpers anywhere via g_audio->.
-// ============================================================
+// Usage: call loadAll() once at startup, then set g_audio = &m_audio
+// so enemy and tower code can trigger sounds without holding a reference.
 
 class AudioManager
 {
-    // -- BGM (streamed, only one plays at a time) --------------
     sf::Music m_bgm;
-    int       m_currentBGM = -1;   // prevents re-opening same track
+    int       m_currentBGM = -1;   // tracks which track is open to avoid reopening it
 
-    // -- SFX buffers -------------------------------------------
     sf::SoundBuffer m_bufClick;
     sf::SoundBuffer m_bufClickSoft;
     sf::SoundBuffer m_bufNormalAttack;
@@ -36,18 +28,16 @@ class AudioManager
     sf::SoundBuffer m_bufNecromanticAttack;
     sf::SoundBuffer m_bufTankAttack;
 
-    // -- SFX sound instances -----------------------------------
     sf::Sound* m_sndClick = nullptr;
     sf::Sound* m_sndClickSoft = nullptr;
     sf::Sound* m_sndNormalAttack = nullptr;
     sf::Sound* m_sndDragonAttack = nullptr;
     sf::Sound* m_sndBossSound = nullptr;
-    sf::Sound* m_sndCannonFire = nullptr;   // Cannon / Necromantic tower shot
-    sf::Sound* m_sndLethargicAttack = nullptr;   // Lethargy (Slow) tower shot
-    sf::Sound* m_sndNecromanticAttack = nullptr;   // Summoner tower shot
-    sf::Sound* m_sndTankAttack = nullptr;   // Tank enemy attack
+    sf::Sound* m_sndCannonFire = nullptr;
+    sf::Sound* m_sndLethargicAttack = nullptr;
+    sf::Sound* m_sndNecromanticAttack = nullptr;
+    sf::Sound* m_sndTankAttack = nullptr;
 
-    // -- Volume settings ---------------------------------------
     float m_bgmVol = 45.f;
     float m_sfxVol = 80.f;
     bool  m_muted = false;
@@ -63,7 +53,6 @@ class AudioManager
     }
 
 public:
-    // -- Startup -----------------------------------------------
     bool loadAll()
     {
         bool ok = true;
@@ -92,7 +81,7 @@ public:
         return ok;
     }
 
-    // -- BGM helpers -------------------------------------------
+    // BGM control
 
     void playBGM(int tag, const std::string& path, bool loop = true)
     {
@@ -115,26 +104,22 @@ public:
     void playMenuBGM() { playBGM(2, "assets/audio/main_menu.mp3", true); }
     void playMapBGM(int mapIdx) // mapIdx is 0-based
     {
-        int tag = 10 + mapIdx; // tags 10,11,12 for maps 1,2,3
-        playBGM(tag, "assets/audio/map" + std::to_string(mapIdx + 1) + ".mp3");
+        playBGM(10 + mapIdx, "assets/audio/map" + std::to_string(mapIdx + 1) + ".mp3");
     }
-    void stopBGM() { m_bgm.stop();  m_currentBGM = -1; }
+
+    void stopBGM() { m_bgm.stop();   m_currentBGM = -1; }
     void pauseBGM() { m_bgm.pause(); }
     void resumeBGM() { m_bgm.play(); }
 
-    // -- SFX helpers -------------------------------------------
-
+    // UI sounds
     void playClick() { m_sndClick->play(); }
     void playClickSoft() { m_sndClickSoft->play(); }
 
-    // Movement ambient — kept as no-ops since movement.mp3 was removed.
-    // Game.h calls these; removing them causes compile errors.
+    // These are called by Game.h; kept as no-ops because movement.mp3 was removed
     void startMovement() {}
     void stopMovement() {}
 
-    // -- Enemy attack SFX --------------------------------------
-    // Called via virtual playAttackSound() in Enemy subclasses.
-
+    // Enemy attack sounds, called from each enemy subclass
     void playNormalAttack()
     {
         if (m_sndNormalAttack->getStatus() != sf::Sound::Status::Playing)
@@ -156,26 +141,24 @@ public:
             m_sndTankAttack->play();
     }
 
-    // -- Tower attack SFX --------------------------------------
-    // Wire these up in Tower.h attack() per tower type.
-
-    void playCannonFire()        // Cannon / Necromantic Altar tower
+    // Tower attack sounds, called from Tower.h per tower type
+    void playCannonFire()
     {
         if (m_sndCannonFire->getStatus() != sf::Sound::Status::Playing)
             m_sndCannonFire->play();
     }
-    void playLethargicAttack()   // Curse of Lethargy (Slow) tower
+    void playLethargicAttack()
     {
         if (m_sndLethargicAttack->getStatus() != sf::Sound::Status::Playing)
             m_sndLethargicAttack->play();
     }
-    void playNecromanticAttack() // Summoner tower
+    void playNecromanticAttack()
     {
         if (m_sndNecromanticAttack->getStatus() != sf::Sound::Status::Playing)
             m_sndNecromanticAttack->play();
     }
 
-    // -- Volume control ----------------------------------------
+    // Volume control
     void setBGMVolume(float v) { m_bgmVol = v; if (!m_muted) m_bgm.setVolume(v); }
     void setSFXVolume(float v) { m_sfxVol = v; if (!m_muted) applyVolumes(); }
 
@@ -217,7 +200,6 @@ public:
     }
 
 private:
-    // -- Volume levels — tweak multipliers here to balance the mix -
     void applyVolumes()
     {
         m_sndClick->setVolume(m_sfxVol);
@@ -232,7 +214,6 @@ private:
     }
 };
 
-// -- Global pointer --------------------------------------------
-// Set once in Game's constructor: g_audio = &m_audio;
-// Accessed in Enemy.h and Tower.h for attack SFX.
+// Global pointer set once in Game's constructor: g_audio = &m_audio
+// Enemy and Tower code use this to trigger sounds without holding a direct reference
 inline AudioManager* g_audio = nullptr;
