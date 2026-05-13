@@ -5,6 +5,8 @@
 #include <SFML/Graphics.hpp>
 #include <SFML/Window.hpp>
 
+// Shows the logo fading out over ~3.6 seconds before the game starts.
+// Returns as soon as the fade finishes or the window is closed.
 inline void fadingWindow(sf::RenderWindow& window)
 {
     srand((unsigned)time(0));
@@ -20,7 +22,6 @@ inline void fadingWindow(sf::RenderWindow& window)
     logo.setOrigin({ bounds.size.x / 2.f, bounds.size.y / 2.f });
     logo.setPosition({ WINW / 2.f, WINH / 2.f });
 
-    // ── Logo music ────────────────────────────────────────────
     sf::Music logoMusic;
     bool hasAudio = logoMusic.openFromFile("assets/audio/logo.mp3");
     if (hasAudio)
@@ -33,6 +34,7 @@ inline void fadingWindow(sf::RenderWindow& window)
     float brightness = 255.f;
     float fadeDuration = 3.6f;
     float fadeSpeed = 255.f / fadeDuration;
+
     sf::Clock timer;
     sf::Clock deltaTimer;
 
