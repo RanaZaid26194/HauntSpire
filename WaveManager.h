@@ -3,12 +3,14 @@
 #include <vector>
 #include <string>
 
+// One group of enemies inside a wave, e.g. "8 basic skeletons"
 struct SpawnGroup
 {
     int kind;
     int count;
 };
 
+// All data needed to run a single wave
 struct WaveData
 {
     std::vector<SpawnGroup> groups;
@@ -20,7 +22,7 @@ class WaveManager
 {
 private:
     std::vector<WaveData> m_waves;
-    std::vector<int>      m_queue;
+    std::vector<int>      m_queue;      // flat list of enemy kinds to spawn this wave
     int   m_queuePos;
     int   m_waveIdx;
     float m_spawnTimer;
@@ -46,6 +48,7 @@ public:
     bool hasNextWave()    const { return m_waveIdx + 1 < (int)m_waves.size(); }
     bool queueExhausted() const { return m_queuePos >= (int)m_queue.size(); }
 
+    // Seconds until the next wave auto-starts
     float autoStartCountdown() const
     {
         if (!m_autoStartPending) return 0.f;
@@ -67,6 +70,7 @@ public:
         if (!hasNextWave()) return;
         ++m_waveIdx;
 
+        // Build a flat spawn queue from the wave's groups
         m_queue.clear();
         for (const SpawnGroup& g : m_waves[m_waveIdx].groups)
             for (int i = 0; i < g.count; ++i)
@@ -79,6 +83,7 @@ public:
         m_autoStartTimer = 0.f;
     }
 
+    // Called every frame. Returns true and sets outKind when it is time to spawn the next enemy
     bool update(float dt, int& outKind)
     {
         if (m_autoStartPending)
@@ -100,13 +105,12 @@ public:
         return false;
     }
 
+    // Call this when the last enemy of a wave is killed
     void notifyCleared()
     {
         m_waveActive = false;
         if (m_waveIdx + 1 >= (int)m_waves.size())
-        {
             m_allDone = true;
-        }
         else if (hasNextWave())
         {
             m_autoStartPending = true;
@@ -114,6 +118,7 @@ public:
         }
     }
 
+    // Kicks off the countdown before the very first wave
     void beginFirstWave()
     {
         if (m_waveIdx < 0)
@@ -131,14 +136,14 @@ private:
         }, 1.5f, "Invasion I: Skeleton March" });
 
         m_waves.push_back({ {
-            {EKind::Basic,  8},
-            {EKind::Fast,   6}
+            {EKind::Basic, 8},
+            {EKind::Fast,  6}
         }, 1.2f, "Invasion II: Wraith Storm" });
 
         m_waves.push_back({ {
-            {EKind::Basic,  7},
-            {EKind::Fast,   5},
-            {EKind::Tank,   3}
+            {EKind::Basic, 7},
+            {EKind::Fast,  5},
+            {EKind::Tank,  3}
         }, 1.0f, "Invasion III: Iron Tide" });
 
         m_waves.push_back({ {
