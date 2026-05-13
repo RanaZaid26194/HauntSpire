@@ -155,6 +155,15 @@ HauntSpire/
 
 -----
 
+## Assets (large files)
+
+The game assets are large and hosted on Google Drive. Download and extract the `assets/` folder to the same directory as the game executable before running the game.
+
+[Download game assets (Google Drive)](https://drive.google.com/uc?export=view&id=1RHBGpAdnMyv3rf5myref_OPfxfM20_xZ)
+
+
+-----
+
 ## Controls
 
 |Input                    |Action                   |
