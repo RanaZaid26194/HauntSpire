@@ -10,41 +10,16 @@
 #include <cmath>
 #include <cstdint>
 
-// ============================================================
-//  Tower — base class.
-//
-//  Each tower has TWO sprites:
-//    m_baseSpr  — the tower body (static, placed on the tile)
-//    m_cannonSpr — the weapon on top (rotates to aim at target)
-//
-//  2.5D Cannon spin (for Necromantic / Lethargy orb-style weapons):
-//    Instead of a flat 2D rotation (which causes a "flipping" look),
-//    we simulate a top-down spinning disc viewed at an isometric
-//    angle by scaling Y by |cos(angle)| so the orb appears to rotate
-//    in 3D space rather than flip like a coin.
-//
-//  Cannon spin is ALWAYS continuous and INDEPENDENT of firing.
-//  The cannon never resets or restarts its spin on attack.
-//
-//  Sprite layout convention:
-//    Base PNG  : tower body centred in image, facing left-front
-//    Cannon PNG: symmetric orb/disc centred in image (spin-in-place)
-// ============================================================
-
-// -- Tunable speed constants ----------------------------------
-// CHANGE THESE to adjust speeds without touching game logic:
-
-// Necromantic Altar orb spin speed (degrees per second)
+// How fast the Necromantic Altar's orb spins (degrees per second)
 static constexpr float NECRO_ORB_SPIN_DEG = 120.f;
 
-// Curse of Lethargy orb spin speed (degrees per second)
+// How fast the Curse of Lethargy's orb spins (degrees per second)
 static constexpr float LETHARGY_ORB_SPIN_DEG = 90.f;
 
-// Projectile speeds are set per-tower in attack() below.
-// Search for "/* PROJ_SPEED */" to find all of them.
-// -------------------------------------------------------------
-
+// How far along the barrel projectiles actually spawn (0.6 = 60% of the way)
+// Keeping this below 1.0 prevents close enemies from being skipped entirely
 static constexpr float CANNON_OFFSET = 0.6f;
+
 
 class Tower : public Entity
 {
@@ -54,7 +29,7 @@ protected:
     sf::Sprite   m_baseSpr;
     sf::Sprite   m_cannonSpr;
 
-    sf::Vector2f m_pos;       // world-space centre
+    sf::Vector2f m_pos;
     float        m_range;
     float        m_damage;
     float        m_cooldown;
@@ -67,23 +42,20 @@ protected:
 
     float m_weaponYFactor = 0.16f;
 
-    int          m_gridRow = -1;
-    int          m_gridCol = -1;
+    int m_gridRow = -1;
+    int m_gridCol = -1;
 
-    // Cannon angle state.
-    // m_spinInPlace: true = orb/disc weapons (Necro, Lethargy).
-    //   These use 2.5D perspective spin (scaleY = |cos(angle)|).
-    //   Spin is ALWAYS continuous, never resets on fire.
-    // m_spinSpeed: degrees per second for spin-in-place weapons.
-    float        m_cannonAngle = -45.f;
-    float        m_spinSpeed = 90.f;   // set by subclass
-    bool         m_hasTarget = false;
-    bool         m_spinInPlace = false;  // overridden by subclass ctors
+    // Cannon rotation state.
+    // Orb-style towers (Necro, Lethargy) set m_spinInPlace=true and rotate continuously.
+    // Directional towers (Hellfire, ChainFire, Deadeye) rotate only when they aim at a target.
+    float m_cannonAngle = -45.f;
+    float m_spinSpeed = 90.f;
+    bool  m_hasTarget = false;
+    bool  m_spinInPlace = false;
 
     sf::Color       m_placeholderCol = sf::Color(180, 80, 20);
 
-    // Range ring — drawn as an iso ellipse, NOT a plain circle.
-    // We approximate it with a CircleShape flattened to iso proportions.
+    // Range indicator drawn as an iso-squished ellipse so it fits the tile grid properly
     sf::CircleShape m_rangeRing;
 
 public:
@@ -104,7 +76,7 @@ public:
         m_health(health), m_maxHealth(health),
         m_lifetime(TOWER_LIFETIME), m_weaponYFactor(weaponYFactor)
     {
-        // Base sprite: scale so width == baseScreenW; pivot at bottom-centre
+        // Scale the base sprite so its width matches baseScreenW, pivot near the bottom
         sf::Vector2u bsz = baseTex.getSize();
         if (bsz.x > 0)
         {
@@ -113,45 +85,26 @@ public:
             m_baseSpr.setOrigin({ bsz.x * 0.5f, bsz.y * baseOriginYFactor });
         }
 
-        // Cannon sprite: scale so width == cannonScreenW.
-        // For DIRECTIONAL cannons (Hellfire, ChainFire, Deadeye):
-        //   origin = LEFT END of the barrel (0, 0.5 in texture coords).
-        //   The sprite is positioned at the tower's iso centre.
-        //   Rotating around this origin makes one end stay fixed at the
-        //   tower centre while the barrel tip sweeps to point at enemies.
-        // For SPIN-IN-PLACE cannons (Necro, Lethargy):
-        //   origin = image centre (0.5, 0.5) so it rotates on-the-spot.
-        //   This is overridden in the subclass constructors below.
+        // Scale the weapon sprite to cannonScreenW.
+        // Directional cannons pivot at the left end of the barrel so rotating it
+        // keeps one end fixed at the tower while the tip sweeps toward enemies.
+        // Spin-in-place orbs override this origin in their own constructors.
         sf::Vector2u csz = cannonTex.getSize();
         if (csz.x > 0)
         {
             float sc = cannonScreenW / (float)csz.x;
             m_cannonSpr.setScale({ sc, sc });
-            // Default: pivot at LEFT end of barrel (tower centre stays fixed)
             m_cannonSpr.setOrigin({ csz.x * 0.0f, csz.y * 0.5f });
         }
 
-        // -- Range ring (iso ellipse) -------------------------
-        // The iso projection maps world coords like:
-        //   screen_x = (col - row) * TW/2
-        //   screen_y = (col + row) * TH/2
-        // A circle of world-space radius R maps to a screen ellipse with:
-        //   horizontal radius = R * (TW/2) / TILE_W  * sqrt(2)   (col±1 direction)
-        //   vertical   radius = R * (TH/2) / TILE_H  * sqrt(2)   (row±1 direction)
-        // Simplified: isoRX = R * TW / (TILE_W * sqrt(2))  but the classic
-        // approach is to note that 1 world unit = TW/2 screen px horizontally
-        // and TH/2 screen px vertically after the 45° iso rotation.
-        // So for a world-space radius R:
-        //   isoRX = R * (TW / TILE_W) / sqrt(2)   - half-diagonal in col direction
-        //   isoRY = R * (TH / TILE_H) / sqrt(2) * (TH/TW iso squish)
-        // Practical simplified form that matches game coordinates:
-        //   isoRX = R * (TW * 0.5f) / TILE_W
-        //   isoRY = isoRX * (TH / TW)    - iso squish factor
+        // Build the range ring as an isometric ellipse.
+        // One world-space radius R maps to different screen radii horizontally vs vertically
+        // because the iso projection squishes the vertical axis.
         float isoRX = m_range * (Iso::TW * 0.5f) / TILE_W;
         float isoRY = isoRX * (Iso::TH / Iso::TW);
         m_rangeRing.setRadius(isoRX);
         m_rangeRing.setOrigin({ isoRX, isoRX });
-        m_rangeRing.setScale({ 1.f, isoRY / isoRX });   // squish to iso ellipse
+        m_rangeRing.setScale({ 1.f, isoRY / isoRX });
         m_rangeRing.setFillColor(sf::Color(255, 255, 255, 10));
         m_rangeRing.setOutlineColor(sf::Color(255, 255, 255, 40));
         m_rangeRing.setOutlineThickness(1.f);
@@ -186,12 +139,11 @@ public:
         m_lifetime -= dt;
         if (m_lifetime <= 0.f) { m_lifetime = 0.f; m_alive = false; }
 
-        // Spin-in-place weapons (Necro orb, Lethargy ring) rotate
-        // continuously and INDEPENDENTLY — firing never resets this.
+        // Orb weapons spin continuously regardless of whether the tower is firing
         if (m_spinInPlace)
             m_cannonAngle += m_spinSpeed * dt;
 
-        m_hasTarget = false;   // reset each frame; aimAt() sets it when firing
+        m_hasTarget = false;
     }
 
     void render(sf::RenderWindow& win) override
@@ -200,11 +152,9 @@ public:
 
         sf::Vector2f isoPos = Iso::worldToScreen(m_pos.x, m_pos.y);
 
-        // Range ring (iso-corrected ellipse)
         m_rangeRing.setPosition(isoPos);
         win.draw(m_rangeRing);
 
-        // Shadow sits at tile surface level
         auto shadow = Iso::shadowEllipse(isoPos, 16.f);
         win.draw(shadow);
 
@@ -215,7 +165,7 @@ public:
             ? bsz2.y * std::abs(m_baseSpr.getScale().y)
             : Iso::TH * 1.2f;
 
-        // -- Base sprite --------------------------------------
+        // Base sprite: flash red when health drops below 30%
         if (bsz2.x > 0 && bsz2.y > 0)
         {
             if (m_health < m_maxHealth * 0.3f)
@@ -230,6 +180,7 @@ public:
         }
         else
         {
+            // Fallback diamond shape when the texture is missing
             sf::ConvexShape ph(4);
             float hw = TILE_W * 0.5f, hh = hw * 0.5f;
             ph.setPoint(0, { 0.f,-hh }); ph.setPoint(1, { hw,0.f });
@@ -241,18 +192,17 @@ public:
             win.draw(ph);
         }
 
-        // -- Weapon / cannon sprite ----------------------------
         float weaponY = isoPos.y - baseScreenH * m_weaponYFactor;
 
         if (csz2.x > 0 && csz2.y > 0)
         {
             if (m_spinInPlace)
             {
-                // -- 2.5D iso left-to-right spin --------------
-                // Orb origin was set to image-centre in subclass ctors.
-                // Position at weaponY so it floats above the base.
+                // Simulate a disc rotating in 3D by scaling X by |cos(angle)|.
+                // This makes the orb look like it is actually spinning in space
+                // rather than flipping like a coin would in flat 2D rotation.
                 float rad = m_cannonAngle * 3.14159265f / 180.f;
-                float scBase = m_cannonSpr.getScale().y;  // Y stays constant
+                float scBase = m_cannonSpr.getScale().y;
                 float scX = scBase * std::abs(std::cos(rad));
                 if (scX < scBase * 0.05f) scX = scBase * 0.05f;
                 m_cannonSpr.setScale({ scX, scBase });
@@ -261,10 +211,7 @@ public:
             }
             else
             {
-                // -- Directional cannon ----------------------
-                // Origin is at the LEFT end of the barrel (set in ctor).
-                // Position = isoPos so the pivot is exactly at the tower
-                // centre. The barrel then extends outward toward the target.
+                // Directional cannon: just rotate the sprite to face the target
                 m_cannonSpr.setRotation(sf::degrees(m_cannonAngle));
                 m_cannonSpr.setPosition({ isoPos.x, weaponY });
             }
@@ -273,6 +220,7 @@ public:
         }
         else
         {
+            // Fallback barrel rectangle when the cannon texture is missing
             sf::RectangleShape barrel({ TILE_W * 0.6f, 5.f });
             barrel.setOrigin({ TILE_W * 0.08f, 2.5f });
             barrel.setFillColor(sf::Color(120, 120, 120));
@@ -281,21 +229,21 @@ public:
             win.draw(barrel);
         }
 
-        // -- Health bar ---------------------------------------
+        // Health bar
         const float BW = 38.f, BH = 4.f;
         float ratio = m_health / m_maxHealth;
         float bx = isoPos.x - BW * 0.5f;
         float by = isoPos.y + 16.5f;
-        sf::RectangleShape bg({ BW,BH });
+        sf::RectangleShape bg({ BW, BH });
         bg.setFillColor(sf::Color(60, 0, 0, 200));
-        bg.setPosition({ bx,by });
+        bg.setPosition({ bx, by });
         win.draw(bg);
         sf::RectangleShape fill({ BW * ratio, BH });
         fill.setFillColor(sf::Color(60, 160, 255));
-        fill.setPosition({ bx,by });
+        fill.setPosition({ bx, by });
         win.draw(fill);
 
-        // -- Lifetime bar -------------------------------------
+        // Lifetime bar (shows how much time this tower has left before it crumbles)
         float lr = m_lifetime / TOWER_LIFETIME;
         sf::RectangleShape lb({ BW, 3.f });
         lb.setFillColor(sf::Color(30, 30, 30, 150));
@@ -308,9 +256,8 @@ public:
     }
 
 protected:
-    // Aim cannon at a world-space target (directional towers only).
-    // NOTE: for spin-in-place towers this is intentionally NOT called,
-    // so the orb's spin angle is never overwritten by aimAt().
+    // Point the cannon toward a world-space position.
+    // Not called for spin-in-place towers since their angle must never be overwritten.
     float aimAt(sf::Vector2f targetWorld)
     {
         sf::Vector2f isoSelf = Iso::worldToScreen(m_pos.x, m_pos.y);
@@ -322,15 +269,13 @@ protected:
         return ang;
     }
 
-    // Bullet spawn from the visual tip of the cannon barrel.
+    // World-space position of the projectile spawn point (tip of the barrel).
+    // Clamped to 60% of the barrel length so close enemies are never skipped.
     sf::Vector2f bulletOrigin() const
     {
         sf::Vector2f isoPos = Iso::worldToScreen(m_pos.x, m_pos.y);
         sf::Vector2u csz = m_cannonTex.getSize();
         float cannonScale = (csz.x > 0) ? m_cannonSpr.getScale().x : 0.f;
-        // Origin is at left-end (x=0) so the tip is the full texture width away
-        // CANNON_OFFSET (0.6) clamps the spawn to 60% of the barrel so that
-        // close-range enemies (< barrel-length away) are never skipped.
         float barrelLen = (csz.x > 0) ? csz.x * CANNON_OFFSET * cannonScale : Iso::TW * 0.5f;
         float baseScreenH = (m_baseTex.getSize().y > 0)
             ? m_baseTex.getSize().y * std::abs(m_baseSpr.getScale().y)
@@ -343,6 +288,7 @@ protected:
             weaponY + std::sin(rad) * barrelLen
         };
 
+        // Convert the screen-space tip back to world space
         float relX = (tipScreen.x - Iso::OX) / (Iso::TW * 0.5f);
         float relY = (tipScreen.y - Iso::OY) / (Iso::TH * 0.5f);
         float cf = (relX + relY) * 0.5f;
@@ -350,11 +296,11 @@ protected:
         return { cf * TILE_W, rf * TILE_H };
     }
 
-    // For spin-in-place towers (Necro, Lethargy), fire from the tower
-    // world-space centre directly — the orb has no directed barrel.
+    // Orb towers fire from the exact world-space centre of the tower
     sf::Vector2f centreOrigin() const { return m_pos; }
 
-    // Find the furthest-along enemy in range.
+    // Returns the enemy that has traveled furthest along the path and is within range.
+    // Pass groundOnly=true to skip flying enemies.
     Enemy* findTarget(std::vector<Enemy*>& enemies, bool groundOnly = false)
     {
         Enemy* best = nullptr; float bestP = -1.f;
@@ -374,18 +320,20 @@ protected:
 
     float dist(sf::Vector2f p) const
     {
-        sf::Vector2f d = p - m_pos; return std::sqrt(d.x * d.x + d.y * d.y);
+        sf::Vector2f d = p - m_pos;
+        return std::sqrt(d.x * d.x + d.y * d.y);
     }
 
     sf::Vector2f dirTo(sf::Vector2f p) const
     {
         sf::Vector2f d = p - m_pos;
         float len = std::sqrt(d.x * d.x + d.y * d.y);
-        return len < 0.001f ? sf::Vector2f{ 1.f,0.f } : d / len;
+        return len < 0.001f ? sf::Vector2f{ 1.f, 0.f } : d / len;
     }
 };
 
-// -- Enemy::attackTower (must be defined after Tower is complete) -
+
+// Defined here rather than in Enemy.h because Tower must be fully declared first
 inline void Enemy::attackTower(float dt)
 {
     if (!m_engagedTower || !m_engagedTower->isAlive())
@@ -399,14 +347,11 @@ inline void Enemy::attackTower(float dt)
     {
         m_engagedTower->takeDamage(m_attackDamage);
         m_attackCooldown = 1.f / m_attackRate;
-        playAttackSound();   // - virtual: BasicEnemy-normal, Dragon-dragon, Boss-boss
+        playAttackSound();
     }
     m_isAttacking = true;
 }
 
-// --------------------------------------------------------------
-//  Tower subclasses
-// --------------------------------------------------------------
 
 class HellfireCannon : public Tower
 {
@@ -419,8 +364,7 @@ public:
             320.f, 80.f, 1.6f, 250.f,
             sf::Color(160, 60, 20),
             0.60f),
-        m_projTex(projTex) {
-    }
+        m_projTex(projTex) {}
 
     int getCost() const override { return TCost::Cannon; }
     std::string getName() const override { return "Hellfire Cannon"; }
@@ -428,13 +372,13 @@ public:
     void attack(std::vector<Enemy*>& enemies, std::vector<Projectile*>& projs) override
     {
         if (m_fireCD > 0.f) return;
-        // groundOnly=true already skips isFlying() enemies, but DragonEnemy::isFlying()
-        // returns false, so we also explicitly skip DragonEnemy via dynamic_cast.
+
+        // Dragons fly above the ground so cannon balls miss them
         Enemy* t = nullptr; float bestP = -1.f;
         for (Enemy* e : enemies)
         {
             if (!e || !e->isAlive()) continue;
-            if (dynamic_cast<DragonEnemy*>(e)) continue;   // dragons are immune to Cannon
+            if (dynamic_cast<DragonEnemy*>(e)) continue;
             sf::Vector2f d = e->getPosition() - m_pos;
             if (d.x * d.x + d.y * d.y <= m_range * m_range)
             {
@@ -449,10 +393,11 @@ public:
         projs.push_back(new Projectile(
             m_projTex, PKind::Cannon,
             bulletOrigin(), dirTo(t->getPosition()),
-            410.f /* PROJ_SPEED */, m_damage, 520.f,
-            0.f, 0.f, false, nullptr, /*noSpin=*/true));
+            410.f, m_damage, 520.f,
+            0.f, 0.f, false, nullptr, true));
     }
 };
+
 
 class ChainFireTurret : public Tower
 {
@@ -462,11 +407,10 @@ public:
         sf::Texture& projTex, sf::Vector2f pos)
         : Tower(baseTex, cannonTex, pos,
             TILE_W * 1.15f, TILE_W * 0.90f,
-            280.f, 11.7f, 0.13f, 180.f,    // damage reduced 10% (13-11.7)
+            280.f, 11.7f, 0.13f, 180.f,
             sf::Color(80, 80, 20),
             0.60f),
-        m_projTex(projTex) {
-    }
+        m_projTex(projTex) {}
 
     int getCost() const override { return TCost::MachineGun; }
     std::string getName() const override { return "Chainfire Turret"; }
@@ -474,12 +418,13 @@ public:
     void attack(std::vector<Enemy*>& enemies, std::vector<Projectile*>& projs) override
     {
         if (m_fireCD > 0.f) return;
-        // Skip DragonEnemy — bullets can't hit flying dragons
+
+        // Dragons fly too high for bullets to reach
         Enemy* t = nullptr; float bestP = -1.f;
         for (Enemy* e : enemies)
         {
             if (!e || !e->isAlive()) continue;
-            if (dynamic_cast<DragonEnemy*>(e)) continue;   // dragons immune to MachineGun
+            if (dynamic_cast<DragonEnemy*>(e)) continue;
             sf::Vector2f d = e->getPosition() - m_pos;
             if (d.x * d.x + d.y * d.y <= m_range * m_range)
             {
@@ -489,23 +434,23 @@ public:
         }
         if (!t) return;
         m_fireCD = m_cooldown;
-        if (g_audio) g_audio->playCannonFire();  // machine-gun fire
+        if (g_audio) g_audio->playCannonFire();
         aimAt(t->getPosition());
-        // Predict target position slightly so bullets lead the enemy.
-        // Use a tiny spread (~1°) to keep rapid fire feeling alive
-        // without causing misses at close range.
+
+        // Tiny random spread keeps rapid fire feeling alive without causing misses
         sf::Vector2f dir = dirTo(t->getPosition());
-        float spread = ((rand() % 5) - 2) * 0.005f;   // ±0.01 rad - ±0.6°
+        float spread = ((rand() % 5) - 2) * 0.005f;
         dir = { dir.x + spread, dir.y + spread * 0.5f };
         float dlen = std::sqrt(dir.x * dir.x + dir.y * dir.y);
         if (dlen > 0.f) dir /= dlen;
         projs.push_back(new Projectile(
             m_projTex, PKind::Bullet,
             bulletOrigin(), dir,
-            600.f /* PROJ_SPEED */, m_damage, 320.f,
-            0.f, 0.f, false, nullptr, /*noSpin=*/true));
+            600.f, m_damage, 320.f,
+            0.f, 0.f, false, nullptr, true));
     }
 };
+
 
 class CurseOfLethargy : public Tower
 {
@@ -523,7 +468,7 @@ public:
     {
         m_spinInPlace = true;
         m_spinSpeed = LETHARGY_ORB_SPIN_DEG;
-        // Override default left-end origin - use centre for spin-in-place orb
+        // Orb rotates around its own centre, not a barrel edge
         sf::Vector2u csz = cannonTex.getSize();
         if (csz.x > 0)
             m_cannonSpr.setOrigin({ csz.x * 0.5f, csz.y * 0.5f });
@@ -536,6 +481,7 @@ public:
     {
         Tower::update(dt);
         m_pulseT += dt;
+        // Range ring gently pulses purple to hint at the slow aura
         uint8_t a = (uint8_t)(18.f + 12.f * std::sin(m_pulseT * 3.f));
         m_rangeRing.setFillColor(sf::Color(90, 0, 190, a));
         m_rangeRing.setOutlineColor(sf::Color(170, 90, 255, 110));
@@ -548,11 +494,13 @@ public:
         for (Enemy* e : enemies)
             if (e && e->isAlive() && dist(e->getPosition()) <= m_range)
             {
-                e->applySlow(0.42f, 2.5f); hit = true;
+                e->applySlow(0.42f, 2.5f);
+                hit = true;
             }
         if (hit) { m_fireCD = m_cooldown; if (g_audio) g_audio->playLethargicAttack(); }
     }
 };
+
 
 class DeadeyeTower : public Tower
 {
@@ -564,7 +512,7 @@ public:
             TILE_W * 1.30f, TILE_W * 1.05f,
             700.f, 160.f, 2.9f, 220.f,
             sf::Color(40, 80, 140),
-            0.80f, 0.72),
+            0.80f, 0.72f),
         m_projTex(projTex)
     {
         m_rangeRing.setOutlineColor(sf::Color(100, 180, 255, 65));
@@ -576,24 +524,25 @@ public:
     void attack(std::vector<Enemy*>& enemies, std::vector<Projectile*>& projs) override
     {
         if (m_fireCD > 0.f) return;
-        Enemy* t = findTarget(enemies, /*groundOnly=*/false);
+        Enemy* t = findTarget(enemies, false);
         if (!t) return;
         m_fireCD = m_cooldown;
-        if (g_audio) g_audio->playCannonFire();   // sniper shot
+        if (g_audio) g_audio->playCannonFire();
         aimAt(t->getPosition());
-        // Use homing so the bolt corrects course and reliably hits moving targets.
-        // noSpin=true keeps the directional bolt sprite; homing steers it mid-flight.
+        // Homing keeps the bolt on-target even as the enemy moves mid-flight
         projs.push_back(new Projectile(
             m_projTex, PKind::Sniper,
             bulletOrigin(), dirTo(t->getPosition()),
-            1550.f /* PROJ_SPEED */, m_damage, 1400.f,
-            0.f, 0.f, /*homing=*/true, t, /*noSpin=*/true));
+            1550.f, m_damage, 1400.f,
+            0.f, 0.f, true, t, true));
     }
 };
+
 
 class NecromanticAltar : public Tower
 {
     sf::Texture& m_projTex;
+    bool m_boltSide = false;
 public:
     NecromanticAltar(sf::Texture& baseTex, sf::Texture& cannonTex,
         sf::Texture& projTex, sf::Vector2f pos)
@@ -607,7 +556,7 @@ public:
         m_rangeRing.setOutlineColor(sf::Color(200, 50, 200, 65));
         m_spinInPlace = true;
         m_spinSpeed = NECRO_ORB_SPIN_DEG;
-        // Override default left-end origin - use centre for spin-in-place orb
+        // Orb rotates around its own centre, not a barrel edge
         sf::Vector2u csz = cannonTex.getSize();
         if (csz.x > 0)
             m_cannonSpr.setOrigin({ csz.x * 0.5f, csz.y * 0.5f });
@@ -619,13 +568,12 @@ public:
     void attack(std::vector<Enemy*>& enemies, std::vector<Projectile*>& projs) override
     {
         if (m_fireCD > 0.f) return;
-        Enemy* t = findTarget(enemies, /*groundOnly=*/false);
+        Enemy* t = findTarget(enemies, false);
         if (!t) return;
         m_fireCD = m_cooldown;
-        if (g_audio) g_audio->playNecromanticAttack();   // summoner bolt
-        // Do NOT call aimAt() — orb spin must never be overwritten by targeting.
-        // Fire a SINGLE homing bolt per cooldown (not two simultaneously).
-        // Alternate left/right spread each shot using a toggle.
+        if (g_audio) g_audio->playNecromanticAttack();
+
+        // Alternate left and right offsets each shot for a twin-bolt feel
         m_boltSide = !m_boltSide;
         sf::Vector2f dir = dirTo(t->getPosition());
         float side = m_boltSide ? 0.14f : -0.14f;
@@ -635,9 +583,7 @@ public:
         projs.push_back(new Projectile(
             m_projTex, PKind::Summon,
             centreOrigin(), d,
-            280.f /* PROJ_SPEED */, m_damage, 620.f,
-            0.f, 0.f, /*homing=*/true, t));
+            280.f, m_damage, 620.f,
+            0.f, 0.f, true, t));
     }
-private:
-    bool m_boltSide = false;
 };
