@@ -11,23 +11,13 @@
 
 class Tower;
 
-// ============================================================
-//  Facing direction used for texture / transform selection.
-//
-//  Isometric mapping (world - screen):
-//    World +X (east)  - screen right+down  - FaceDir::Right
-//    World -X (west)  - screen left+up     - FaceDir::Left
-//    World +Y (south) - screen left+down   - FaceDir::Down
-//    World -Y (north) - screen right+up    - FaceDir::Up
-// ============================================================
+// Which direction the enemy is currently facing on screen.
+// This controls which sprite sheet gets shown.
 enum class FaceDir { Right, Left, Up, Down };
 
-// ============================================================
-//  DirSheet - up to 3 walk textures (right / up / down).
-//  Left is always the horizontal mirror of Right.
-//  For enemies that have ONLY Right (e.g. Tank, Custom),
-//  up/down movement is handled by rotating the sprite.
-// ============================================================
+// Holds up to three walk textures for an enemy.
+// Left direction is always the Right sheet flipped horizontally.
+// Enemies with only a Right sheet (Tank, Custom) rotate instead of swapping sheets.
 struct DirSheet
 {
     sf::Texture* right = nullptr;
@@ -35,9 +25,6 @@ struct DirSheet
     sf::Texture* down = nullptr;
 };
 
-// ============================================================
-//  Enemy  -  base class
-// ============================================================
 class Enemy : public Entity
 {
 protected:
@@ -68,22 +55,18 @@ protected:
     FaceDir m_faceDir = FaceDir::Right;
     FaceDir m_lastLoadedDir = FaceDir::Right;
 
-    // Extra sprite rotation (degrees) for enemies that lack up/down sheets
-    // and must rotate their right-facing sprite instead (e.g. Tank, Custom).
+    // Rotation used for enemies that only have a right-facing sheet (Tank, Custom).
     float m_spriteRotation = 0.f;
-    bool  m_usesRotation = false;   // true = this enemy type uses rotation for ALL directions
-    bool  m_atkUsesRotation = false; // true = rotate the attack sprite toward the target tower
-    // (used for enemies with only a right-facing attack sheet)
+    bool  m_usesRotation = false;
+    bool  m_atkUsesRotation = false;
 
-// -- Per-type rotation fine-tuning -------------------------
-// These offsets are ADDED on top of the base direction rotation.
-// Positive = clockwise. Set in subclass constructor via setRotationOffsets().
-// Walk offsets: applied when moving. Attack offset: applied when attacking.
-    float m_rotOffRight = 0.f;   // extra degrees when facing Right (walk)
-    float m_rotOffLeft = 0.f;   // extra degrees when facing Left  (walk)
-    float m_rotOffUp = 0.f;   // extra degrees when facing Up    (walk)
-    float m_rotOffDown = 0.f;   // extra degrees when facing Down  (walk)
-    float m_rotOffAtk = 0.f;   // extra degrees for attack sheet (all dirs)
+    // Fine-tune offsets added on top of the base rotation per direction.
+    // Call setRotationOffsets() from a subclass constructor to adjust.
+    float m_rotOffRight = 0.f;
+    float m_rotOffLeft = 0.f;
+    float m_rotOffUp = 0.f;
+    float m_rotOffDown = 0.f;
+    float m_rotOffAtk = 0.f;
 
     const std::vector<sf::Vector2f>& m_path;
     int   m_pathIdx;
@@ -97,33 +80,19 @@ protected:
 
     const std::vector<Enemy*>* m_allEnemies = nullptr;
 
-    // -- Helpers ----------------------------------------------
-
-    // Best walk texture for a facing direction.
-    //
-    // Iso screen-space semantics (with 2:1 diamond ratio):
-    //   Right = moving screen-right+down (toward camera) - pair with "down" sheet
-    //   Left  = moving screen-left+up   (away from camera) - pair with "up" sheet
-    //   Up    = moving diagonally screen-up-right (NW in world)
-    //   Down  = moving diagonally screen-down-left (SE in world)
-    //
-    // When only up/down sheets exist (right=nullptr):
-    //   Right uses the DOWN sheet  (character faces camera — matches "toward viewer" art)
-    //   Left  uses the UP   sheet  (character faces away — matches "away from viewer" art)
+    // Pick the best walk texture for a given facing direction.
     sf::Texture* walkTexForDir(FaceDir dir) const
     {
         switch (dir)
         {
         case FaceDir::Right:
             if (m_walkSheets.right) return m_walkSheets.right;
-            if (m_walkSheets.up)    return m_walkSheets.up;     // toward-camera fallback
+            if (m_walkSheets.up)    return m_walkSheets.up;
             return m_walkSheets.down;
 
         case FaceDir::Left:
-            // Prefer dedicated up sheet (back-facing, h-flipped = walking away left)
-            // Fall back to right sheet h-flipped only if up is unavailable (e.g. FastEnemy)
-            if (m_walkSheets.up)    return m_walkSheets.up;    // back-facing, will be h-flipped
-            if (m_walkSheets.right) return m_walkSheets.right; // h-flipped fallback
+            if (m_walkSheets.up)    return m_walkSheets.up;
+            if (m_walkSheets.right) return m_walkSheets.right;
             return m_walkSheets.down;
 
         case FaceDir::Up:
@@ -139,76 +108,62 @@ protected:
             : m_walkSheets.down;
     }
 
-    // Does this direction need a horizontal flip?
-    // Always flip for Left — whether showing the dedicated right sheet OR a up/down fallback.
-    // For usesRotation enemies, flipping is handled in applyFacing() via scale, not here.
+    // Whether the current direction needs a horizontal flip.
     bool needsHFlip() const
     {
         if (m_usesRotation) return false;
         return (m_faceDir == FaceDir::Left);
     }
 
-    // Rotation angle for usesRotation enemies (base + per-type offset).
-    // Base: Right=0, Left=0 (h-flip via negative X scale), Up=-90, Down=+90.
-    // The per-direction offsets (m_rotOff*) are added on top.
+    // Base rotation angle for a given direction, plus any per-type offset.
     float rotationForDir(FaceDir dir) const
     {
         float base = 0.f, off = 0.f;
         switch (dir)
         {
-        case FaceDir::Right: base = 90.f;   off = m_usingAtkTex ? m_rotOffAtk : m_rotOffRight; break;
-        case FaceDir::Left:  base = 90.f;   off = m_usingAtkTex ? m_rotOffAtk : m_rotOffLeft;  break;  // h-flip applied via negative X scale in applyFacing
-        case FaceDir::Up:    base = -90.f;  off = m_usingAtkTex ? m_rotOffAtk : m_rotOffUp;    break;
-        case FaceDir::Down:  base = 90.f;   off = m_usingAtkTex ? m_rotOffAtk : m_rotOffDown;  break;
+        case FaceDir::Right: base = 90.f;  off = m_usingAtkTex ? m_rotOffAtk : m_rotOffRight; break;
+        case FaceDir::Left:  base = 90.f;  off = m_usingAtkTex ? m_rotOffAtk : m_rotOffLeft;  break;
+        case FaceDir::Up:    base = -90.f; off = m_usingAtkTex ? m_rotOffAtk : m_rotOffUp;    break;
+        case FaceDir::Down:  base = 90.f;  off = m_usingAtkTex ? m_rotOffAtk : m_rotOffDown;  break;
         }
         return base + off;
     }
 
-    // Apply scale + rotation/flip to the sprite based on current facing.
+    // Apply the correct scale and rotation to the sprite for the current facing direction.
     void applyFacing()
     {
         float sx = m_drawScale;
         float sy = m_drawScale;
 
-        // Determine whether to use pure rotation for this facing update.
-        // m_usesRotation  - always rotate (Tank, Custom).
-        // m_atkUsesRotation - rotate ONLY while showing the attack texture
-        //                     (Dragon, Basic, Boss — single right-facing atkTex).
         bool useRotation = m_usesRotation || (m_atkUsesRotation && m_usingAtkTex);
 
         if (useRotation)
         {
-            // For Left-facing, use a horizontal flip (negative X scale) at 0° rotation.
-            // Using 180° rotation instead would flip BOTH axes (upside-down), which is wrong.
-            // All other directions use positive scale + the appropriate rotation angle.
             if (m_faceDir == FaceDir::Left)
             {
-                m_spriteRotation = rotationForDir(m_faceDir);   // 0° + any user offset
+                m_spriteRotation = rotationForDir(m_faceDir);
                 m_sprite.setRotation(sf::degrees(m_spriteRotation));
-                m_sprite.setScale({ -sx, sy });  // h-flip only, no vertical flip
+                m_sprite.setScale({ -sx, sy });
             }
             else
             {
                 m_spriteRotation = rotationForDir(m_faceDir);
                 m_sprite.setRotation(sf::degrees(m_spriteRotation));
-                m_sprite.setScale({ sx, sy });   // always positive for Right / Up / Down
+                m_sprite.setScale({ sx, sy });
             }
         }
         else
         {
-            // Sheet-based enemies (Skeleton, Dragon, Boss) during walk:
-            // flip horizontally for Left direction; no rotation.
             if (needsHFlip()) sx = -m_drawScale;
             m_sprite.setScale({ sx, sy });
             m_sprite.setRotation(sf::degrees(0.f));
         }
     }
 
-    // Switch the bound texture when direction or mode changes.
+    // Swap the active texture when the direction or animation mode changes.
     void syncTexture()
     {
-        sf::Texture* wantTex = m_usingAtkTex ? m_atkTex
-            : walkTexForDir(m_faceDir);
+        sf::Texture* wantTex = m_usingAtkTex ? m_atkTex : walkTexForDir(m_faceDir);
         if (!wantTex) return;
 
         bool texChanged = (wantTex != m_activeTex);
@@ -233,45 +188,23 @@ protected:
         applyFacing();
     }
 
-    // -- classifyDir — tunable direction table ----------------
-    //
-    // This is the ONLY place that maps movement direction - sprite sheet.
-    // If a direction shows the wrong animation, change its DIR_x constant.
-    //
-    // How the 8 directions look on screen in a 2:1 iso grid:
-    //   E  (+col)      - screen right+down
-    //   W  (-col)      - screen left+up
-    //   S  (+row)      - screen left+down
-    //   N  (-row)      - screen right+up
-    //   SE (+col +row) - screen bottom-left diagonal
-    //   NW (-col -row) - screen top-right diagonal
-    //   NE (+col -row) - screen right diagonal
-    //   SW (-col +row) - screen left diagonal
-    //
-    // FaceDir and which sheet each uses:
-    //   Right - DirSheet.right (or .down fallback for Skeleton/Boss)  — no flip
-    //   Left  - DirSheet.right h-flipped (or .up fallback)            — always flipped
-    //   Up    - DirSheet.up
-    //   Down  - DirSheet.down
-    //
-    // -- TUNE THESE TO FIX WRONG ANIMATIONS ------------------
-    // Change any FaceDir value below and recompile — nothing else to touch.
-    static constexpr FaceDir DIR_E = FaceDir::Right;  // east  (+col)  - screen right+down
-    static constexpr FaceDir DIR_W = FaceDir::Left;   // west  (-col)  - screen left+up
-    static constexpr FaceDir DIR_S = FaceDir::Down;   // south (+row)  - screen left+down
-    static constexpr FaceDir DIR_N = FaceDir::Up;     // north (-row)  - screen right+up
-    static constexpr FaceDir DIR_SE = FaceDir::Down;   // southeast diagonal
-    static constexpr FaceDir DIR_NW = FaceDir::Up;     // northwest diagonal
-    static constexpr FaceDir DIR_NE = FaceDir::Right;  // northeast diagonal
-    static constexpr FaceDir DIR_SW = FaceDir::Left;   // southwest diagonal
+    // Direction constants mapping world movement to sprite facing.
+    // Change any value here if an enemy shows the wrong animation for a direction.
+    static constexpr FaceDir DIR_E = FaceDir::Right;
+    static constexpr FaceDir DIR_W = FaceDir::Left;
+    static constexpr FaceDir DIR_S = FaceDir::Down;
+    static constexpr FaceDir DIR_N = FaceDir::Up;
+    static constexpr FaceDir DIR_SE = FaceDir::Down;
+    static constexpr FaceDir DIR_NW = FaceDir::Up;
+    static constexpr FaceDir DIR_NE = FaceDir::Right;
+    static constexpr FaceDir DIR_SW = FaceDir::Left;
 
+    // Convert a world-space movement direction into a FaceDir.
     FaceDir classifyDir(sf::Vector2f worldDir) const
     {
-        float wx = worldDir.x;   // positive = east (+col)
-        float wy = worldDir.y;   // positive = south (+row)
+        float wx = worldDir.x;
+        float wy = worldDir.y;
 
-        // Use a threshold to distinguish cardinal from diagonal movement.
-        // 0.38 - sin(22.5°): both components above this = diagonal octant.
         const float DIAG = 0.38f;
         bool goingE = wx > DIAG;
         bool goingW = wx < -DIAG;
@@ -287,7 +220,6 @@ protected:
         if (goingS)           return DIR_S;
         if (goingN)           return DIR_N;
 
-        // Fallback for zero-length or exactly-threshold directions
         sf::Vector2f sd = Iso::worldDirToScreen(worldDir);
         return (std::abs(sd.x) >= std::abs(sd.y))
             ? (sd.x >= 0.f ? FaceDir::Right : FaceDir::Left)
@@ -295,8 +227,6 @@ protected:
     }
 
 public:
-    // usesRotation = true for enemies with only a right-facing sheet
-    //                that need sprite rotation for up/down movement.
     Enemy(DirSheet walkSheets,
         const std::vector<sf::Vector2f>& path,
         float hp, float speed, int reward,
@@ -336,7 +266,7 @@ public:
             m_atkFrameH = (int)asz.y / SHEET_ROWS;
         }
 
-        // Random animation phase so batch-spawned enemies don't sync up
+        // Randomise the starting animation frame so batch-spawned enemies don't all sync up.
         m_animCol = rand() % SHEET_COLS;
         m_animRow = rand() % SHEET_ROWS;
         m_animTimer = (rand() % 100) / 100.f * m_animSpeed;
@@ -349,36 +279,26 @@ public:
         if (!path.empty()) m_pos = path[0];
         m_sprite.setPosition(m_pos);
 
-        // Pre-classify the initial facing direction from the first path segment,
-        // then null out m_activeTex so tickAnim() forces a syncTexture() on the
-        // very first frame.  Without this, enemies that travel in a straight line
-        // never trigger syncTexture() (it only fires on direction change), so they
-        // show whatever arbitrary texture the constructor happened to pick.
+        // Pre-classify the initial facing direction from the first path segment.
+        // Also null out m_activeTex so the first frame always calls syncTexture().
         if (path.size() >= 2)
         {
             sf::Vector2f d = path[1] - path[0];
             float len = std::sqrt(d.x * d.x + d.y * d.y);
             if (len > 0.f) m_faceDir = classifyDir(d / len);
         }
-        m_lastLoadedDir = m_faceDir;   // suppress spurious dirChanged trigger
-        m_activeTex = nullptr;          // force syncTexture() on first tickAnim()
+        m_lastLoadedDir = m_faceDir;
+        m_activeTex = nullptr;
     }
 
     virtual ~Enemy() = default;
     virtual void move(float dt) = 0;
 
-    // -- Audio hook - overridden per enemy type -----------------
-    // Called inside attackTower() the moment a hit lands.
+    // Called when the enemy lands a hit on a tower. Override per type to play the right sound.
     virtual void playAttackSound() {}
 
-    // -- Rotation fine-tuning (usesRotation enemies only) ------
-    // Call from a subclass constructor AFTER the base Enemy() ctor runs.
-    // Angles in degrees, positive = clockwise.
-    //   right  - offset when moving/facing right
-    //   left   - offset when moving/facing left (walk; attack never flips)
-    //   up     - offset on top of the base -90° up rotation
-    //   down   - offset on top of the base +90° down rotation
-    //   atk    - offset applied to ALL directions during attack animation
+    // Adjust the rotation offset for each movement direction (rotation enemies only).
+    // Angles are in degrees, positive is clockwise.
     void setRotationOffsets(float right, float left, float up, float down, float atk = 0.f)
     {
         m_rotOffRight = right;
@@ -392,10 +312,10 @@ public:
     bool         isAlive()     const override { return m_alive; }
 
     void setEnemyList(const std::vector<Enemy*>* list) { m_allEnemies = list; }
-    bool         reachedEnd()  const { return m_reachedEnd; }
-    int          getReward()   const { return m_reward; }
-    float        getHp()       const { return m_hp; }
-    float        getMaxHp()    const { return m_maxHp; }
+    bool  reachedEnd()  const { return m_reachedEnd; }
+    int   getReward()   const { return m_reward; }
+    float getHp()       const { return m_hp; }
+    float getMaxHp()    const { return m_maxHp; }
 
     float getProgress() const
     {
@@ -431,7 +351,7 @@ public:
         if (m_usingAtkTex)
         {
             m_usingAtkTex = false;
-            m_activeTex = nullptr;   // force syncTexture to reload correct walk sheet
+            m_activeTex = nullptr;
             syncTexture();
         }
         m_isAttacking = false;
@@ -457,14 +377,13 @@ public:
         if (m_attackCooldown > 0.f)
             m_attackCooldown -= dt;
 
-        // Flying enemies always move — they attack towers while in flight.
-        // Ground enemies stop to attack when engaged with a tower.
+        // Flying enemies keep moving and damage towers on the fly.
+        // Ground enemies stop and attack when they reach a tower.
         if (m_engagedTower && !isFlying())
             attackTower(dt);
         else
         {
             move(dt);
-            // If flying and engaged, still deal damage on cooldown
             if (m_engagedTower && isFlying())
                 attackTower(dt);
         }
@@ -485,8 +404,8 @@ public:
         win.draw(shadow);
 
         sf::Color tint = sf::Color::White;
-        if (m_slowTimer > 0.f)  tint = sf::Color(140, 170, 255);
-        if (m_isAttacking)      tint = sf::Color(255, 160, 80);
+        if (m_slowTimer > 0.f) tint = sf::Color(140, 170, 255);
+        if (m_isAttacking)     tint = sf::Color(255, 160, 80);
         m_sprite.setColor(tint);
 
         m_sprite.setPosition(isoPos + sf::Vector2f{ 0.f, -Iso::TH * 0.5f });
@@ -513,7 +432,7 @@ public:
     }
 
 protected:
-    // -- followPath -- constant speed, updates directional sprite --
+    // Move toward the next waypoint at constant speed, updating facing as direction changes.
     void followPath(float dt)
     {
         if (m_pathIdx >= (int)m_path.size())
@@ -531,7 +450,7 @@ protected:
 
         sf::Vector2f dir = delta / dist;
 
-        // Separation steering — only slows, never changes direction
+        // Slow down when another enemy is directly ahead to avoid clumping.
         const float SEP_DIST = TILE_W * 0.7f;
         float speedScale = 1.f;
         if (m_allEnemies)
@@ -542,7 +461,7 @@ protected:
                 if (!other || other == this || !other->isAlive()) continue;
                 if (other->getProgress() <= myProg) continue;
                 sf::Vector2f od = other->m_pos - m_pos;
-                float        oDist = std::sqrt(od.x * od.x + od.y * od.y);
+                float oDist = std::sqrt(od.x * od.x + od.y * od.y);
                 if (oDist > 0.01f && oDist < SEP_DIST)
                 {
                     float overlap = 1.f - (oDist / SEP_DIST);
@@ -553,10 +472,8 @@ protected:
             if (speedScale < 0.10f) speedScale = 0.10f;
         }
 
-        // Always move at m_speed — direction never affects scalar speed
         m_pos += dir * m_speed * speedScale * dt;
 
-        // Update facing + sprite
         FaceDir newDir = classifyDir(dir);
         if (newDir != m_faceDir)
         {
@@ -568,6 +485,7 @@ protected:
         }
     }
 
+    // Rotate the sprite to face a world-space position without moving.
     void faceToward(sf::Vector2f targetPos)
     {
         sf::Vector2f d = targetPos - m_pos;
@@ -581,9 +499,9 @@ protected:
         }
     }
 
+    // Advance animation frames and swap between walk and attack sheets as needed.
     void tickAnim(float dt)
     {
-        // -- Handle attack/walk sheet swap ---------------------
         if (m_atkTex)
         {
             bool wantAtk = m_isAttacking;
@@ -613,7 +531,6 @@ protected:
 
         if (!m_activeTex) syncTexture();
 
-        // -- Advance animation frame ---------------------------
         m_animTimer += dt;
         if (m_animTimer < m_animSpeed) return;
         m_animTimer = 0.f;
@@ -635,41 +552,19 @@ private:
     void attackTower(float dt);
 };
 
-// --------------------------------------------------------------
-//  Concrete enemy types
-//
-//  HOW TO TUNE SPRITE ORIENTATION (degrees, positive = clockwise):
-//
-//  For NON-rotation enemies (BasicEnemy, FastEnemy, DragonEnemy, BossEnemy):
-//    These use separate up/down/right sprite sheets, so per-direction rotation
-//    is not applicable — the correct sheet is simply selected and optionally
-//    h-flipped.  No degree tweaking is available for these types.
-//
-//  For ROTATION enemies (TankEnemy, CustomEnemy):
-//    setRotationOffsets(right, left, up, down) adds extra degrees ON TOP of:
-//      Right -   0°  base
-//      Left  -   0°  base  (sprite is also h-flipped during walk)
-//      Up    - -90°  base
-//      Down  - +90°  base
-//    Example: setRotationOffsets(0, 0, 10, -5)
-//      Up becomes -90+10 = -80°, Down becomes +90-5 = +85°
-// --------------------------------------------------------------
-
-// BasicEnemy ("Skeleton")
-//   Sheets: normal_movement_down, normal_movement_up, normal_attack
-//   Uses separate sheets per direction — no degree tweaking available.
+// Skeleton: uses separate up, down and attack sheets.
 class BasicEnemy : public Enemy
 {
 public:
     BasicEnemy(sf::Texture& movDown, sf::Texture& movUp, sf::Texture& atk,
         const std::vector<sf::Vector2f>& path)
-        : Enemy({ &movDown, &movUp, &movDown },  // right=front, up=back(Left uses h-flip), down=front
-            path, 84.f, 110.f, 10,    // HP +5% (80-84)
+        : Enemy({ &movDown, &movUp, &movDown },
+            path, 84.f, 110.f, 10,
             0.32f, 0.10f,
             8.f, 1.0f, & atk,
-            /*usesRotation=*/false)
+            false)
     {
-        m_atkUsesRotation = true; // attack sheet is right-facing only — rotate toward target
+        m_atkUsesRotation = true;
     }
 
     void        move(float dt) override { followPath(dt); }
@@ -677,35 +572,24 @@ public:
     void        playAttackSound() override { if (g_audio) g_audio->playNormalAttack(); }
 };
 
-// FastEnemy ("Wraith")
-//   Sheet: fast_attack only (single sheet, right-facing, h-flipped for left)
-//   Uses separate sheets per direction — no degree tweaking available.
+// Wraith: single sheet for both walk and attack, h-flipped for left direction.
 class FastEnemy : public Enemy
 {
 public:
     FastEnemy(sf::Texture& sheet, const std::vector<sf::Vector2f>& path)
         : Enemy({ &sheet, nullptr, nullptr },
-            path, 38.5f, 230.f, 15,   // HP +10% (35-38.5)
+            path, 38.5f, 230.f, 15,
             0.29f, 0.07f,
             5.f, 1.5f,
-            /*atkTex=*/nullptr,
-            /*usesRotation=*/false) {}
+            nullptr,
+            false) {}
 
     void        move(float dt) override { followPath(dt); }
     std::string getName()  const override { return "Wraith"; }
 };
 
-// TankEnemy ("Golem")
-//   Sheets: tank_movement_right, tank_attack
-//   Only has a right-facing sheet — sprite is ROTATED for all directions.
-//
-//  -----------------------------------------------------------
-//  -  TANK ORIENTATION TWEAKS  (degrees, + = clockwise)     -
-//  -  Base angles: Right=0°  Left=0°(+flip)  Up=-90°  Down=+90° -
-//  -                                                         -
-//  -  setRotationOffsets( right,  left,   up,  down )        -
-//  -                       0.f,   0.f,   0.f,  0.f           - - edit these four values
-//  -----------------------------------------------------------
+// Golem: right-facing sheet only, sprite is rotated for all other directions.
+// Adjust setRotationOffsets() to fine-tune orientation if the sprite looks off.
 class TankEnemy : public Enemy
 {
 public:
@@ -715,15 +599,9 @@ public:
             path, 450.f, 56.f, 30,
             0.40f, 0.14f,
             18.f, 0.7f, & atk,
-            /*usesRotation=*/true)
+            true)
     {
-        // -- TANK: edit the four numbers below to tweak orientation --
-        setRotationOffsets(
-            /*right=*/  0.f,   // added to base  0° (facing right)
-            /*left=*/   0.f,   // added to base  0° (facing left, also h-flipped)
-            /*up=*/     0.f,   // added to base -90° (facing up)
-            /*down=*/   0.f    // added to base +90° (facing down)
-        );
+        setRotationOffsets(0.f, 0.f, 0.f, 0.f);
     }
 
     void        move(float dt) override { followPath(dt); }
@@ -731,9 +609,8 @@ public:
     void        playAttackSound() override { if (g_audio) g_audio->playTankAttack(); }
 };
 
-// DragonEnemy
-//   Sheets: fly_glide_right, fly_glide_up, fly_glide_down, fly_attack_right
-//   Uses separate sheets per direction — no degree tweaking available.
+// Dragon: uses separate glide sheets for each direction plus a right-facing attack sheet.
+// Flies directly to the exit point rather than following waypoints.
 class DragonEnemy : public Enemy
 {
     sf::Vector2f m_exitPt;
@@ -743,18 +620,18 @@ public:
         const std::vector<sf::Vector2f>& path,
         sf::Vector2f exitPt)
         : Enemy({ &glideRight, &glideUp, &glideDown },
-            path, 237.5f, 160.f, 40,  // HP -5% (250-237.5)
+            path, 237.5f, 160.f, 40,
             0.38f, 0.09f,
             20.f, 0.8f, & atkRight,
-            /*usesRotation=*/false),
+            false),
         m_exitPt(exitPt)
     {
-        m_atkUsesRotation = true; // attack sheet is right-facing only — rotate toward target
+        m_atkUsesRotation = true;
     }
 
-    bool isFlying()       const override { return false; }
-    std::string getName() const override { return "Dragon"; }
-    void playAttackSound() override { if (g_audio) g_audio->playDragonAttack(); }
+    bool        isFlying()  const override { return false; }
+    std::string getName()   const override { return "Dragon"; }
+    void        playAttackSound() override { if (g_audio) g_audio->playDragonAttack(); }
 
     void move(float dt) override
     {
@@ -783,9 +660,8 @@ public:
     }
 };
 
-// BossEnemy ("InfernalOverlord")
-//   Sheets: boss_movement_up, boss_movement_down, boss_attack_right
-//   Uses separate sheets per direction — no degree tweaking available.
+// InfernalOverlord: uses separate up, down and attack sheets.
+// On death, splits into smaller enemies (handled by Game).
 class BossEnemy : public Enemy
 {
 private:
@@ -793,35 +669,27 @@ private:
 public:
     BossEnemy(sf::Texture& movUp, sf::Texture& movDown, sf::Texture& atkRight,
         const std::vector<sf::Vector2f>& path)
-        : Enemy({ &movDown, &movUp, &movDown },  // right=front, up=back(Left uses h-flip), down=front
+        : Enemy({ &movDown, &movUp, &movDown },
             path, 800.f, 44.f, 60,
             0.47f, 0.15f,
             30.f, 0.5f, & atkRight,
-            /*usesRotation=*/false)
+            false)
     {
-        m_atkUsesRotation = true; // attack sheet is right-facing only — rotate toward target
+        m_atkUsesRotation = true;
     }
 
-    bool shouldSplit()      const { return !m_alive && !m_hasSplit && !m_reachedEnd; }
-    void markSplit() { m_hasSplit = true; }
-    sf::Vector2f splitPos() const { return m_pos; }
+    bool         shouldSplit() const { return !m_alive && !m_hasSplit && !m_reachedEnd; }
+    void         markSplit() { m_hasSplit = true; }
+    sf::Vector2f splitPos()    const { return m_pos; }
 
     void        move(float dt) override { followPath(dt); }
     std::string getName()  const override { return "InfernalOverlord"; }
     void        playAttackSound() override { if (g_audio) g_audio->playBossSound(); }
 };
 
-// CustomEnemy ("PlagueSpecter")
-//   Sheets: custom_movement (right-facing), custom_attack
-//   Only has a right-facing sheet — sprite is ROTATED for all directions.
-//
-//  -----------------------------------------------------------
-//  -  CUSTOM ORIENTATION TWEAKS  (degrees, + = clockwise)   -
-//  -  Base angles: Right=0°  Left=0°(+flip)  Up=-90°  Down=+90° -
-//  -                                                         -
-//  -  setRotationOffsets( right,  left,   up,  down )        -
-//  -                       0.f,   0.f,   0.f,  0.f           - - edit these four values
-//  -----------------------------------------------------------
+// PlagueSpecter: right-facing sheet only, rotated for all directions.
+// Immune to slow effects and regenerates HP over time.
+// Adjust setRotationOffsets() to fine-tune orientation if the sprite looks off.
 class CustomEnemy : public Enemy
 {
 private:
@@ -830,22 +698,16 @@ public:
     CustomEnemy(sf::Texture& movRight, sf::Texture& atk,
         const std::vector<sf::Vector2f>& path)
         : Enemy({ &movRight, nullptr, nullptr },
-            path, 126.f, 140.f, 25,   // HP +5% (120-126)
+            path, 126.f, 140.f, 25,
             0.32f, 0.09f,
             7.f, 1.0f, & atk,
-            /*usesRotation=*/true),
+            true),
         m_regenRate(4.f)
     {
-        // -- CUSTOM: edit the four numbers below to tweak orientation --
-        setRotationOffsets(
-            /*right=*/  0.f,   // added to base  0° (facing right)
-            /*left=*/   0.f,   // added to base  0° (facing left, also h-flipped)
-            /*up=*/     0.f,   // added to base -90° (facing up)
-            /*down=*/   0.f    // added to base +90° (facing down)
-        );
+        setRotationOffsets(0.f, 0.f, 0.f, 0.f);
     }
 
-    void applySlow(float, float) {}   // immune to slow
+    void applySlow(float, float) {}
 
     void move(float dt) override
     {
