@@ -1,8 +1,6 @@
 #include "Game.h"
 
-// ============================================================
-//  main.cpp  –  Entry point.  Everything lives inside Game.
-// ============================================================
+// Entry point. All game logic lives inside the Game class.
 int main()
 {
     Game g;
