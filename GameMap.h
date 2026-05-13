@@ -7,33 +7,16 @@
 #include <fstream>
 #include <iostream>
 
-// ============================================================
-//  GameMap — Isometric tile map, 3-face depth rendering.
+// Isometric tile map with 3-face depth rendering.
+// Each tile has a top face (textured diamond), a left wall, and a right wall.
+// The map is loaded from a .txt file and the path is traced via BFS.
 //
-//  Legend (map .txt characters):
-//    G  = Ground          (green mossy stone — ground.png / ground2.png)
-//    D  = Dark ground     (charred/rusted earth — ground_black, ground_hot, ground_rusted)
-//    L  = Lava            (lava.png)
-//    B  = Water           (ocean_blue.png / ocean_sky.png)
-//    R  = Tower slot      (grey cobblestone — grey.png, available for building)
-//    P  = Path            (walkable path — path1.png / path2.png)
-//    S  = Spawn / Entry   (path tile + golden tint)
-//    E  = Exit            (path tile + red tint)
-//    T  = Tower slot      (same as R — alias used internally)
-//    *  = Built tower     (grey.png + cyan tint, set after player builds)
-//
-//  Each tile = TOP FACE (textured diamond) + LEFT WALL + RIGHT WALL.
-//  Wall colours are sampled to match each tile PNG.
-//
-//  Per-map texture sets (mapIdx 0/1/2 → map 1/2/3):
-//    map1: ground.png,  path1.png, grey.png, ground_black.png, ocean_blue.png, lava.png
-//    map2: ground2.png, path2.png, grey.png, ground_hot.png,   ocean_sky.png,  lava.png
-//    map3: ground.png,  path1.png, grey.png, ground_rusted.png,ocean_blue.png, lava.png
-// ============================================================
+// Tile characters:
+//   G = ground, D = dark ground, L = lava, B = water
+//   R = tower slot, P = path, S = spawn, E = exit
+//   b = built tower (set at runtime)
 
-// ── Wall depth (screen pixels) ────────────────────────────────
 static constexpr float WALL_D = Iso::TH * 0.55f;
-
 
 class GameMap
 {
@@ -44,92 +27,55 @@ private:
     sf::Texture m_texBg;
     sf::Sprite* m_bgSprite = nullptr;
 
-    // ── Textures for every tile type ─────────────────────────
-    sf::Texture m_texGround;     // G  — mossy/grass stone
-    sf::Texture m_texDark;       // D  — dark/charred/rusted ground
-    sf::Texture m_texLava;       // L  — lava pool
-    sf::Texture m_texWater;      // B  — water/ocean
-    sf::Texture m_texGrey;       // R / T / CH_BUILT — grey cobblestone (tower slot)
-    sf::Texture m_texPath;       // P / S / E — walkable path
+    sf::Texture m_texGround;
+    sf::Texture m_texDark;
+    sf::Texture m_texLava;
+    sf::Texture m_texWater;
+    sf::Texture m_texGrey;
+    sf::Texture m_texPath;
     bool        m_spritesLoaded = false;
 
-    // One reusable shape per face — points overwritten each draw call
     sf::ConvexShape m_top, m_left, m_right, m_hlTop, m_hlLeft, m_hlRight;
 
-    // ── Wall colours per tile type ────────────────────────────
-    // leftWall  = deep shadow face  (almost no light)
-    // rightWall = ambient face      (slightly more light than left)
     struct TileColours { sf::Color top, leftWall, rightWall; };
 
     static TileColours tilecolours(char ch)
     {
         switch (ch)
         {
-            // ── Path / Spawn / Exit ───────────────────────────────
         case CH_PATH:
-            return { sf::Color(190,100, 45),
-                     sf::Color(38, 18,  5),
-                     sf::Color(62, 30, 10) };
+            return { sf::Color(190,100, 45), sf::Color(38, 18,  5), sf::Color(62, 30, 10) };
         case CH_SPAWN:
-            return { sf::Color(210,160, 40),
-                     sf::Color(48, 30,  4),
-                     sf::Color(72, 48,  8) };
+            return { sf::Color(210,160, 40), sf::Color(48, 30,  4), sf::Color(72, 48,  8) };
         case CH_EXIT:
-            return { sf::Color(190, 40, 40),
-                     sf::Color(44,  6,  6),
-                     sf::Color(68, 12, 12) };
-
-            // ── Tower slot (R) and built tower ───────────────────
-        case CH_TOWER:   // 'R' — available tower slot
-            return { sf::Color(155,155,148),
-                     sf::Color(26, 26, 24),
-                     sf::Color(46, 46, 42) };
-        case CH_BUILT:   // 'b' — placed tower (set at runtime, never in map file)
-            return { sf::Color(90,160,155),
-                     sf::Color(12, 28, 26),
-                     sf::Color(22, 48, 44) };
-
-            // ── Lava (L) ─────────────────────────────────────────
+            return { sf::Color(190, 40, 40), sf::Color(44,  6,  6), sf::Color(68, 12, 12) };
+        case CH_TOWER:
+            return { sf::Color(155,155,148), sf::Color(26, 26, 24), sf::Color(46, 46, 42) };
+        case CH_BUILT:
+            return { sf::Color(90,160,155), sf::Color(12, 28, 26), sf::Color(22, 48, 44) };
         case 'L':
-            return { sf::Color(220, 60,  0),
-                     sf::Color(80, 10,  0),
-                     sf::Color(120, 20,  0) };
-
-            // ── Water (B) ────────────────────────────────────────
+            return { sf::Color(220, 60,  0), sf::Color(80, 10,  0), sf::Color(120, 20,  0) };
         case 'B':
-            return { sf::Color(20, 80, 180),
-                     sf::Color(5, 18,  55),
-                     sf::Color(10, 30,  90) };
-
-            // ── Dark ground (D) ──────────────────────────────────
+            return { sf::Color(20, 80, 180), sf::Color(5, 18, 55), sf::Color(10, 30, 90) };
         case 'D':
-            return { sf::Color(55, 40, 30),
-                     sf::Color(12,  8,  5),
-                     sf::Color(22, 16, 10) };
-
-            // ── Ground (G) — default ─────────────────────────────
+            return { sf::Color(55, 40, 30), sf::Color(12,  8,  5), sf::Color(22, 16, 10) };
         default:
-            return { sf::Color(85, 95, 55),
-                     sf::Color(18, 22, 10),
-                     sf::Color(32, 38, 18) };
+            return { sf::Color(85, 95, 55), sf::Color(18, 22, 10), sf::Color(32, 38, 18) };
         }
     }
 
-    // ── Tint applied to the TOP FACE texture ─────────────────
-    // White = no tint (show texture as-is).
-    // Coloured = blend / highlight for special tiles.
+    // Tint for the top face texture. White means no tint.
     static sf::Color topTint(char ch)
     {
         switch (ch)
         {
-        case CH_SPAWN: return sf::Color(255, 215, 80);   // golden entry glow
-        case CH_EXIT:  return sf::Color(255, 80, 80);   // red exit glow
-        case CH_BUILT: return sf::Color(120, 190, 170);   // cyan tower-built tint ('b')
+        case CH_SPAWN: return sf::Color(255, 215, 80);
+        case CH_EXIT:  return sf::Color(255, 80, 80);
+        case CH_BUILT: return sf::Color(120, 190, 170);
         default:       return sf::Color::White;
         }
     }
 
-    // ── Pick the right loaded texture for a tile ─────────────
     sf::Texture* textureFor(char ch)
     {
         if (!m_spritesLoaded) return nullptr;
@@ -143,7 +89,7 @@ private:
         case 'L':       return &m_texLava;
         case 'B':       return &m_texWater;
         case 'D':       return &m_texDark;
-        default:        return &m_texGround;   // G and anything unknown
+        default:        return &m_texGround;
         }
     }
 
@@ -161,16 +107,8 @@ public:
         m_hlRight.setPointCount(4);
     }
 
-    // ── load ──────────────────────────────────────────────────
-    // mapIdx: 0 = map1, 1 = map2, 2 = map3
-    //
-    // Asset paths (relative to executable, place PNGs here):
-    //   assets/sprites/tiles/ground.png        ground2.png
-    //   assets/sprites/tiles/ground_black.png  ground_hot.png  ground_rusted.png
-    //   assets/sprites/tiles/lava.png
-    //   assets/sprites/tiles/ocean_blue.png    ocean_sky.png
-    //   assets/sprites/tiles/grey.png
-    //   assets/sprites/tiles/path1.png         path2.png
+    // Load the map from a text file and the tile textures for the given map index.
+    // mapIdx 0 = map1, 1 = map2, 2 = map3.
     bool load(const std::string& txtFile, const std::string& /*unused*/, int mapIdx = 0)
     {
         m_loaded = false;
@@ -187,29 +125,24 @@ public:
         }
         for (; row < ROWS; ++row) for (int c = 0; c < COLS; ++c) m_grid[row][c] = CH_GROUND;
 
-        // ── Select per-map texture variants ──────────────────
-        //  Map1 (idx 0): classic green ground, tan path, black dark, blue ocean
-        //  Map2 (idx 1): alternate green ground2, sandy path2, hot dark, sky ocean
-        //  Map3 (idx 2): green ground again, tan path, rusted dark, blue ocean
         const std::string base = "assets/sprites/tiles/";
-
         std::string groundFile, darkFile, waterFile, pathFile;
 
         switch (mapIdx)
         {
-        case 1:   // map2 — warmer, more desert/sky feel
+        case 1:
             groundFile = base + "ground2.png";
             darkFile = base + "ground_hot.png";
             waterFile = base + "ocean_sky.png";
             pathFile = base + "path2.png";
             break;
-        case 2:   // map3 — rusted, battle-worn
+        case 2:
             groundFile = base + "ground.png";
             darkFile = base + "ground_rusted.png";
             waterFile = base + "ocean_blue.png";
             pathFile = base + "path1.png";
             break;
-        default:  // map1 — standard dungeon
+        default:
             groundFile = base + "ground.png";
             darkFile = base + "ground_black.png";
             waterFile = base + "ocean_blue.png";
@@ -217,7 +150,6 @@ public:
             break;
         }
 
-        // Shared across all maps
         std::string lavaFile = base + "lava.png";
         std::string greyFile = base + "grey.png";
 
@@ -232,18 +164,16 @@ public:
 
         if (m_spritesLoaded)
         {
-            // Keep pixel-art crisp — no bilinear blur
             for (sf::Texture* t : { &m_texGround, &m_texDark, &m_texLava,
                                      &m_texWater, &m_texGrey, &m_texPath })
                 t->setSmooth(false);
-            std::cout << "[GameMap] All tile textures loaded (mapIdx=" << mapIdx << ").\n";
+            std::cout << "[GameMap] Tile textures loaded (mapIdx=" << mapIdx << ").\n";
         }
         else
         {
-            std::cout << "[GameMap] One or more tile PNGs missing — shape fallback.\n";
+            std::cout << "[GameMap] One or more tile PNGs missing, using shape fallback.\n";
         }
 
-        // ── Load background image for this map ───────────────
         delete m_bgSprite;
         m_bgSprite = nullptr;
         std::string bgFile = "assets/sprites/map_bg/map" + std::to_string(mapIdx + 1) + ".png";
@@ -259,12 +189,10 @@ public:
         return true;
     }
 
-    // ── render ────────────────────────────────────────────────
-    // Painter's algorithm: back rows first, left columns first.
-    // Per tile: LEFT WALL → RIGHT WALL → TOP FACE.
+    // Draw all tiles back-to-front: left wall, right wall, then top face per tile.
     void render(sf::RenderWindow& win)
     {
-        if (m_bgSprite) 
+        if (m_bgSprite)
             win.draw(*m_bgSprite);
 
         for (int r = 0; r < ROWS; ++r)
@@ -284,10 +212,12 @@ public:
     {
         return r >= 0 && r < ROWS && c >= 0 && c < COLS && m_grid[r][c] == CH_TOWER;
     }
+
     void markBuilt(int r, int c)
     {
         if (r >= 0 && r < ROWS && c >= 0 && c < COLS) m_grid[r][c] = CH_BUILT;
     }
+
     void markFree(int r, int c)
     {
         if (r >= 0 && r < ROWS && c >= 0 && c < COLS) m_grid[r][c] = CH_TOWER;
@@ -306,38 +236,31 @@ public:
     bool isLoaded() const { return m_loaded; }
 
     ~GameMap()
-    { 
-       if(m_bgSprite) delete m_bgSprite;
+    {
+        if (m_bgSprite) delete m_bgSprite;
     }
 
 private:
-
-    // ── Geometry helpers ──────────────────────────────────────
-    // sc = tileToScreen result = ISO CENTRE of the tile's top diamond.
-    //
-    // Diamond vertices:
-    //   Vtop   = sc + (  0,  -TH/2 )
-    //   Vright = sc + (+TW/2,  0   )
-    //   Vbot   = sc + (  0,  +TH/2 )   ← front point / waist
-    //   Vleft  = sc + (-TW/2,  0   )
-    //
-    // Left wall  = Vleft, Vbot,   Vbot+(0,D),   Vleft+(0,D)
-    // Right wall = Vbot,  Vright, Vright+(0,D), Vbot+(0,D)
+    // Diamond vertices relative to the iso screen centre sc:
+    //   top = sc + (0, -TH/2), right = sc + (TW/2, 0)
+    //   bottom = sc + (0, +TH/2), left = sc + (-TW/2, 0)
+    // Left wall  uses Vleft, Vbot and drops down by WALL_D.
+    // Right wall uses Vbot, Vright and drops down by WALL_D.
 
     static void setTopPoints(sf::ConvexShape& s, sf::Vector2f sc)
     {
         const float hw = Iso::TW * 0.5f, hh = Iso::TH * 0.5f;
-        s.setPoint(0, { sc.x,      sc.y - hh });   // top
-        s.setPoint(1, { sc.x + hw, sc.y });   // right
-        s.setPoint(2, { sc.x,      sc.y + hh });   // bottom
-        s.setPoint(3, { sc.x - hw, sc.y });   // left
+        s.setPoint(0, { sc.x,      sc.y - hh });
+        s.setPoint(1, { sc.x + hw, sc.y });
+        s.setPoint(2, { sc.x,      sc.y + hh });
+        s.setPoint(3, { sc.x - hw, sc.y });
     }
 
     static void setLeftWall(sf::ConvexShape& s, sf::Vector2f sc)
     {
         const float hw = Iso::TW * 0.5f, hh = Iso::TH * 0.5f;
-        sf::Vector2f tl{ sc.x - hw, sc.y };   // Vleft
-        sf::Vector2f tr{ sc.x,      sc.y + hh };   // Vbot
+        sf::Vector2f tl{ sc.x - hw, sc.y };
+        sf::Vector2f tr{ sc.x,      sc.y + hh };
         s.setPoint(0, tl);
         s.setPoint(1, tr);
         s.setPoint(2, { tr.x, tr.y + WALL_D });
@@ -347,38 +270,32 @@ private:
     static void setRightWall(sf::ConvexShape& s, sf::Vector2f sc)
     {
         const float hw = Iso::TW * 0.5f, hh = Iso::TH * 0.5f;
-        sf::Vector2f tl{ sc.x,      sc.y + hh };   // Vbot
-        sf::Vector2f tr{ sc.x + hw, sc.y };   // Vright
+        sf::Vector2f tl{ sc.x,      sc.y + hh };
+        sf::Vector2f tr{ sc.x + hw, sc.y };
         s.setPoint(0, tl);
         s.setPoint(1, tr);
         s.setPoint(2, { tr.x, tr.y + WALL_D });
         s.setPoint(3, { tl.x, tl.y + WALL_D });
     }
 
-    // ── drawTile ──────────────────────────────────────────────
-    // Draw order: left wall → right wall → top face (painter's algorithm).
-    // Walls use solid dark colours only — no texture — so shadows stay deep.
-    // Top face is textured from the appropriate PNG for this tile type.
+    // Draw order: left wall (darkest shadow), right wall (slightly lighter), top face (textured).
     void drawTile(sf::RenderWindow& win, char ch, sf::Vector2f sc)
     {
         TileColours col = tilecolours(ch);
         sf::Texture* tex = textureFor(ch);
 
-        // --- Left wall (shadow face — darkest) ---
         setLeftWall(m_left, sc);
         m_left.setTexture(nullptr);
         m_left.setOutlineThickness(0.f);
         m_left.setFillColor(col.leftWall);
         win.draw(m_left);
 
-        // --- Right wall (ambient face — slightly lighter) ---
         setRightWall(m_right, sc);
         m_right.setTexture(nullptr);
         m_right.setOutlineThickness(0.f);
         m_right.setFillColor(col.rightWall);
         win.draw(m_right);
 
-        // --- Top face (fully lit, textured) ---
         setTopPoints(m_top, sc);
         m_top.setOutlineThickness(0.f);
         if (tex)
@@ -396,7 +313,7 @@ private:
         win.draw(m_top);
     }
 
-    // ── drawHighlight (tower placement overlay) ───────────────
+    // Golden highlight overlay drawn over available tower slots during build mode.
     void drawHighlight(sf::RenderWindow& win, sf::Vector2f sc)
     {
         setLeftWall(m_hlLeft, sc);
@@ -419,8 +336,8 @@ private:
         win.draw(m_hlTop);
     }
 
-    // ── buildPath ─────────────────────────────────────────────
-    // BFS from S → E along P/S/E tiles to extract ordered waypoints.
+    // BFS from the spawn tile to the exit, then reconstruct the path
+    // and emit only corner waypoints to keep the list compact.
     void buildPath()
     {
         waypoints.clear();
@@ -469,7 +386,7 @@ private:
         }
         if (!found) { std::cout << "BFS path-finding failed!\n"; return; }
 
-        // Reconstruct path from exit back to spawn, then reverse
+        // Reconstruct path from exit back to spawn, then reverse it.
         std::vector<std::pair<int, int>> raw;
         int r = er, c = ec;
         while (r >= 0) { raw.push_back({ r,c }); int pr = par[r][c][0], pc = par[r][c][1]; r = pr; c = pc; }
@@ -477,7 +394,7 @@ private:
 
         if (raw.size() < 2) return;
 
-        // Emit only corner waypoints (direction changes) + start + end
+        // Only keep start, end, and tiles where the direction changes.
         waypoints.push_back(tileCentre(raw[0].first, raw[0].second));
         for (int i = 1; i < (int)raw.size() - 1; ++i)
         {
