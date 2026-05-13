@@ -12,6 +12,9 @@ struct ScoreEntry
     bool operator>(const ScoreEntry& o) const { return score > o.score; }
 };
 
+// Manages the top-10 high score list. Scores are stored in a plain text file
+// where every name is padded to MAX_NAME_LEN characters so scores always
+// start at the same column.
 class Leaderboard
 {
 private:
@@ -34,16 +37,16 @@ public:
         std::string line;
         while (std::getline(in, line))
         {
-            if (line.size() <= MAX_NAME_LEN) continue;   // too short to have a score
+            if (line.size() <= MAX_NAME_LEN) continue;
             std::string name = line.substr(0, MAX_NAME_LEN);
             std::string rest = line.substr(MAX_NAME_LEN);
-            // trim leading spaces from the score part
+
             size_t start = rest.find_first_not_of(' ');
             if (start == std::string::npos) continue;
+
             try
             {
                 int score = std::stoi(rest.substr(start));
-                // trim trailing spaces from name
                 size_t end = name.find_last_not_of(' ');
                 if (end != std::string::npos) name = name.substr(0, end + 1);
                 if (!name.empty() && score >= 0)
@@ -64,8 +67,8 @@ public:
         save();
     }
 
-    // MAX_NAME_LEN — must match name input limit in Game.h (currently 16).
-    // Every name is padded to this width so scores always start at the same column.
+    // Names are padded to this width in the file so scores line up neatly.
+    // This value must match the name input limit set in Game.h (currently 16).
     static constexpr int MAX_NAME_LEN = 16;
 
     void save() const
