@@ -1,6 +1,6 @@
 #pragma once
 
-// ── Window dimensions ──────────────────────────────────────────
+// Window dimensions
 const int WIN_W = 1650;
 const int WIN_H = 1000;
 const int MAP_H = WIN_H;
@@ -8,33 +8,34 @@ const int MAP_H = WIN_H;
 const int WINW = WIN_W;
 const int WINH = WIN_H;
 
-// ── Grid geometry  (25 × 25) ───────────────────────────────────
+// Grid is 25 columns by 25 rows of tiles
 const int   ROWS = 25;
 const int   COLS = 25;
-const float TILE_W = (float)WIN_W / COLS;   // 66.0 px  world-space cell width
-const float TILE_H = (float)MAP_H / ROWS;   // 40.0 px  world-space cell height
+const float TILE_W = (float)WIN_W / COLS;   // 66 px per cell in world space
+const float TILE_H = (float)MAP_H / ROWS;   // 40 px per cell in world space
 
-// ── Timing ────────────────────────────────────────────────────
+// Timing
 const float BETWEEN_WAVE_DELAY = 5.0f;
 const float TOWER_LIFETIME = 45.0f;
 
-// ── Tile characters ────────────────────────────────────────────
-// These must match the characters used in the map .txt files.
-const char CH_GROUND = 'G';   // mossy/grass ground
+// Tile type characters used in the map text files
+const char CH_GROUND = 'G';   // mossy grass ground
 const char CH_PATH = 'P';   // walkable enemy path
-const char CH_TOWER = 'R';   // tower placement slot (grey cobblestone)
-const char CH_SPAWN = 'S';   // enemy spawn / map entry
-const char CH_EXIT = 'E';   // enemy exit / map end
-const char CH_BUILT = 'b';   // built tower (set at runtime, not in map file)
+const char CH_TOWER = 'R';   // open tower placement slot
+const char CH_SPAWN = 'S';   // enemy spawn point
+const char CH_EXIT = 'E';   // enemy exit point
+const char CH_BUILT = 'b';   // tower already built here (set at runtime)
 const char CH_WALL = 'X';   // impassable wall (reserved)
-// Additional terrain tiles (appear in map .txt files):
-// 'D' = dark/charred ground    'L' = lava    'B' = water/ocean
+// Extra terrain characters found in map files:
+//   'D' = dark or charred ground
+//   'L' = lava
+//   'B' = water or ocean
 
-// ── Spritesheet ───────────────────────────────────────────────
+// Spritesheet layout (each sheet is a 5x5 grid of frames)
 const int SHEET_COLS = 5;
 const int SHEET_ROWS = 5;
 
-// ── Screens ────────────────────────────────────────────────────
+// Screen identifiers used by the state machine in Game
 namespace Screen
 {
     const int Loading = 0;
@@ -50,10 +51,17 @@ namespace Screen
     const int Victory = 10;
 }
 
+// Enemy type identifiers
 namespace EKind { const int Basic = 0, Fast = 1, Tank = 2, Flying = 3, Boss = 4, Custom = 5; }
+
+// Tower type identifiers
 namespace TKind { const int Cannon = 1, MachineGun = 2, Slow = 3, Sniper = 4, Summoner = 5; }
-namespace TCost { const int Cannon = 75, MachineGun = 80, Slow = 90, Sniper = 80, Summoner = 120; }  // Sniper reduced 20% (100→80)
+
+// Tower purchase costs
+namespace TCost { const int Cannon = 75, MachineGun = 80, Slow = 90, Sniper = 80, Summoner = 120; }
+
+// Projectile type identifiers
 namespace PKind { const int Cannon = 0, Bullet = 1, Sniper = 2, Slow = 3, Summon = 4; }
 
-const int   START_GOLD = 150;
-const int   START_LIVES = 20;
+const int START_GOLD = 150;
+const int START_LIVES = 20;
