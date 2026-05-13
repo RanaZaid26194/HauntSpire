@@ -7,7 +7,8 @@ void Projectile::update(float dt, std::vector<Enemy*>& enemies)
 {
     if (!m_alive) return;
 
-    // ── Homing steering ──────────────────────────────────────
+    // If the homing target died mid-flight, stop tracking and reset the
+    // distance counter so the projectile flies its full range before expiring
     if (m_homing && m_target)
     {
         bool found = false;
@@ -16,18 +17,16 @@ void Projectile::update(float dt, std::vector<Enemy*>& enemies)
 
         if (!found || !m_target->isAlive())
         {
-            // Target died mid-flight.  Reset the travel budget so the orb
-            // doesn't vanish prematurely — it keeps flying straight toward
-            // where the target was until its full range is consumed.
             m_traveled = 0.f;
             m_target = nullptr;
         }
     }
 
+    // Gradually steer toward the target each frame
     if (m_homing && m_target)
     {
         sf::Vector2f to = m_target->getPosition() - m_pos;
-        float        len = std::sqrt(to.x * to.x + to.y * to.y);
+        float len = std::sqrt(to.x * to.x + to.y * to.y);
         if (len > 0.f)
         {
             sf::Vector2f desired = to / len;
@@ -37,18 +36,15 @@ void Projectile::update(float dt, std::vector<Enemy*>& enemies)
         }
     }
 
-    // ── Move ─────────────────────────────────────────────────
+    // Move forward and track total distance traveled
     sf::Vector2f step = m_dir * m_speed * dt;
     m_pos += step;
     m_traveled += std::sqrt(step.x * step.x + step.y * step.y);
 
-    // ── Rotation ─────────────────────────────────────────────
+    // Orbs and summoner bolts spin freely; directional projectiles face their travel direction
     if (!m_noSpin)
     {
-        // ── Projectile spin speed ─────────────────────────────
-        // Change 220.f to adjust how fast orb/summon projectiles spin.
-        // Search for "/* ORB_SPIN_SPEED */" to find this value.
-        m_angle += 220.f * dt;  /* ORB_SPIN_SPEED */
+        m_angle += 220.f * dt;
         m_sprite.setRotation(sf::degrees(m_angle));
     }
     else
@@ -57,17 +53,13 @@ void Projectile::update(float dt, std::vector<Enemy*>& enemies)
         m_sprite.setRotation(sf::degrees(angleDeg + m_baseAngle));
     }
 
-    // ── Hit detection ────────────────────────────────────────
-    // Hit radius varies per projectile type:
-    //   Sniper bolt travels very fast so needs a larger catch radius
-    //   to avoid passing through enemies between frames.
-    //   Other types use a standard generous radius.
-    // ─────────────────────────────────────────────────────────
+    // Sniper bolts move so fast they need a bigger hit radius to avoid passing
+    // through enemies between frames
     float hitR;
     if (m_kind == PKind::Sniper)
-        hitR = TILE_W * 0.55f;   // sniper: large radius, compensates for high speed
+        hitR = TILE_W * 0.55f;
     else
-        hitR = TILE_W * 0.45f;   // increased from 0.35 — helps catch enemies at close range
+        hitR = TILE_W * 0.45f;
 
     for (Enemy* e : enemies)
     {
@@ -79,12 +71,11 @@ void Projectile::update(float dt, std::vector<Enemy*>& enemies)
             e->takeDamage(m_damage);
             if (m_slowFactor > 0.f)
                 e->applySlow(m_slowFactor, m_slowDuration);
-            m_alive = false;  // projectile consumed on first hit
+            m_alive = false;
             return;
         }
     }
 
-    // Expire when max range is reached
     if (m_traveled >= m_range) m_alive = false;
 }
 
